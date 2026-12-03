@@ -5,6 +5,7 @@ import {
   distanceFromStore,
   haversineKm,
   isDeliverable,
+  PRECISE_ENOUGH_M,
   requestPosition,
   type Coordinates,
 } from './geolocation';
@@ -137,6 +138,55 @@ describe('requestPosition', () => {
     });
 
     await expect(requestPosition()).resolves.toMatchObject({ accuracyM: 18.5 });
+  });
+
+  it('refuses a fix too rough to guide a rider', async () => {
+    // A laptop has no GPS; the browser places it from Wi-Fi or the IP address,
+    // often kilometres out. Sending that as the delivery pin points the rider
+    // somewhere confidently wrong, where the typed address would not.
+    vi.stubGlobal('navigator', {
+      geolocation: {
+        getCurrentPosition: (onSuccess: PositionCallback) =>
+          onSuccess({
+            coords: { latitude: 23.73, longitude: 92.72, accuracy: 2400 },
+          } as GeolocationPosition),
+      },
+    });
+
+    await expect(requestPosition()).resolves.toEqual({ coords: null, failure: 'imprecise' });
+  });
+
+  it('accepts a fix exactly at the limit', async () => {
+    vi.stubGlobal('navigator', {
+      geolocation: {
+        getCurrentPosition: (onSuccess: PositionCallback) =>
+          onSuccess({
+            coords: { latitude: 23.73, longitude: 92.72, accuracy: PRECISE_ENOUGH_M },
+          } as GeolocationPosition),
+      },
+    });
+
+    await expect(requestPosition()).resolves.toEqual({
+      coords: { latitude: 23.73, longitude: 92.72 },
+      failure: null,
+      accuracyM: PRECISE_ENOUGH_M,
+    });
+  });
+
+  it('asks the browser for its high-accuracy fix', async () => {
+    let options: PositionOptions | undefined;
+    vi.stubGlobal('navigator', {
+      geolocation: {
+        getCurrentPosition: (onSuccess: PositionCallback, _onError: unknown, given: PositionOptions) => {
+          options = given;
+          onSuccess({ coords: { latitude: 23.73, longitude: 92.72, accuracy: 9 } } as GeolocationPosition);
+        },
+      },
+    });
+
+    await requestPosition();
+
+    expect(options?.enableHighAccuracy).toBe(true);
   });
 
   it('resolves, never rejects, when permission is denied', async () => {

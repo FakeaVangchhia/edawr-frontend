@@ -36,8 +36,26 @@ export interface Coordinates {
 export type GeolocationFailure =
   | 'unsupported'
   | 'denied'
+  /**
+   * A fix arrived, but rougher than `PRECISE_ENOUGH_M`. The usual case is a
+   * laptop: no GPS, so the browser places it from Wi-Fi or the IP address,
+   * often kilometres out.
+   */
+  | 'imprecise'
   | 'unavailable'
   | 'timeout';
+
+/**
+ * The roughest fix worth sending a rider to, in metres. Same figure as the
+ * customer app's.
+ *
+ * A position from this file becomes the order's delivery pin, and the rider's
+ * Navigate aims straight at it. On Aizawl's ridges a couple of hundred metres
+ * is a different road or a different level of the hill, so a rougher fix is
+ * worse than none: the typed address is still there, and it does not point
+ * the rider somewhere confidently wrong.
+ */
+export const PRECISE_ENOUGH_M = 150;
 
 export interface GeolocationResult {
   coords: Coordinates | null;
@@ -53,6 +71,8 @@ export interface GeolocationResult {
 export const GEOLOCATION_MESSAGES: Record<GeolocationFailure, string> = {
   unsupported: 'This browser cannot share a location. Your address is enough.',
   denied: 'Location is off for this site. Your typed address is enough.',
+  imprecise:
+    'This device could only place you roughly, not closely enough to guide a rider. A phone usually does better. Your typed address is enough.',
   unavailable: 'We could not get a fix just now. Your typed address is enough.',
   timeout: 'That took too long. Your typed address is enough.',
 };
@@ -65,8 +85,9 @@ export const GEOLOCATION_MESSAGES: Record<GeolocationFailure, string> = {
  * this is a hint layered on top of it.
  *
  * `timeout` is 10s and `maximumAge` allows a 60s-old fix: a fresh GPS lock can
- * take a long while indoors, and a position from a minute ago is easily precise
- * enough to decide which side of an 8 km radius someone is on.
+ * take a long while indoors, and someone checking out is rarely a street away
+ * from where they were a minute ago. Whatever comes back, cached or fresh, has
+ * to be within `PRECISE_ENOUGH_M`.
  */
 export function requestPosition(timeoutMs = 10_000): Promise<GeolocationResult> {
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -75,18 +96,28 @@ export function requestPosition(timeoutMs = 10_000): Promise<GeolocationResult> 
 
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
-      (position) =>
+      (position) => {
+        const accuracyM =
+          typeof position.coords.accuracy === 'number' && Number.isFinite(position.coords.accuracy)
+            ? position.coords.accuracy
+            : null;
+
+        // The spec makes `accuracy` mandatory, so a missing one is a test
+        // double or an odd browser; there is nothing to judge it by.
+        if (accuracyM !== null && accuracyM > PRECISE_ENOUGH_M) {
+          resolve({ coords: null, failure: 'imprecise' });
+          return;
+        }
+
         resolve({
           coords: {
             latitude: position.coords.latitude,
             longitude: position.coords.longitude,
           },
           failure: null,
-          accuracyM:
-            typeof position.coords.accuracy === 'number' && Number.isFinite(position.coords.accuracy)
-              ? position.coords.accuracy
-              : null,
-        }),
+          accuracyM,
+        });
+      },
       (error) => resolve({ coords: null, failure: describe(error) }),
       { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 60_000 },
     );
