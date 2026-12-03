@@ -3,13 +3,12 @@
 /**
  * Sign in with the phone number you order with.
  *
- * There is no password reset, and the page says so rather than offering a
- * "forgot password?" link that goes nowhere. Recovering an account needs a
- * second channel to send a code down, and this store has none yet (an SMS
- * provider, and DLT registration — see the API's Known gaps). Someone locked
- * out has to ask at the counter.
+ * "Forgotten your password?" goes to `/signin/reset`, which takes a one-time
+ * code from either the shop (an Admin issues it from the console after checking
+ * who is asking) or, once the store has an SMS provider, a text.
  */
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
@@ -114,9 +113,13 @@ export function SignInPage() {
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
 
-        <p className="mt-4 text-xs text-muted-foreground">
-          Forgotten your password? We cannot reset it by SMS yet — ask at the shop and
-          we will sort it out.
+        <p className="mt-4 text-center text-sm">
+          <Link
+            href={`/signin/reset?next=${encodeURIComponent(next)}`}
+            className="font-medium text-foreground underline underline-offset-4"
+          >
+            Forgotten your password?
+          </Link>
         </p>
       </form>
     </AuthShell>

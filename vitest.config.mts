@@ -9,6 +9,11 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     restoreMocks: true,
+    // Explicit, because the default stopped working on this machine with
+    // vitest 4.1: every file failed before its first test ("failed to find the
+    // current suite" / "reading 'config'"), so the suite reported nothing at
+    // all. Forks runs it correctly.
+    pool: 'forks',
   },
   resolve: {
     alias: {

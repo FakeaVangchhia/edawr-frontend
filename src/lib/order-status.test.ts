@@ -19,6 +19,9 @@ import type { OrderStatus } from '@/types';
  */
 
 const EXPECTED: Record<OrderStatus, { terminal: boolean; stopped: boolean }> = {
+  // Live: it becomes Placed when the payment lands, or Cancelled when the
+  // window closes, so the page must keep polling.
+  'Awaiting payment': { terminal: false, stopped: false },
   Placed: { terminal: false, stopped: false },
   Packing: { terminal: false, stopped: false },
   Ready: { terminal: false, stopped: false },

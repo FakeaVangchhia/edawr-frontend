@@ -114,6 +114,9 @@ export function BillLines({ quote }: { quote: BasketQuote | null }) {
       <BillRow label="Item total" value={quote?.items_total} />
       <BillRow label="Delivery" value={quote?.delivery_fee} />
       <BillRow label="Handling" value={quote?.handling_fee} />
+      {/* Only when there is one. A zero would render as "Free", and "Cash
+          on delivery fee: Free" on a UPI order is noise. */}
+      {quote?.cod_fee ? <BillRow label="Cash on delivery fee" value={quote.cod_fee} /> : null}
       <BillRow label="To pay" value={quote?.grand_total} emphasis />
     </dl>
   );

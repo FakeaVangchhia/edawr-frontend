@@ -173,7 +173,24 @@ describe('the storefront CSP', () => {
         (await headersFor(API)).get('Content-Security-Policy') ?? '',
       );
 
-      expect(d['connect-src']).toBe(`'self' ${API}`);
+      // Exactly the API plus Razorpay's two checkout.js origins — nothing
+      // added for reporting.
+      expect(d['connect-src']).toBe(
+        `'self' ${API} https://api.razorpay.com https://lumberjack.razorpay.com`,
+      );
+    });
+  });
+
+  describe('online payment', () => {
+    it('lets Razorpay Checkout render its iframe and nothing else', async () => {
+      // Without frame-src the frame falls back to default-src 'self' and
+      // "Pay online" opens a blocked, blank window.
+      const d = directives(
+        (await headersFor(API)).get('Content-Security-Policy') ?? '',
+      );
+
+      expect(d['frame-src']).toBe('https://api.razorpay.com https://checkout.razorpay.com');
+      expect(d['frame-ancestors']).toBe("'none'");
     });
   });
 

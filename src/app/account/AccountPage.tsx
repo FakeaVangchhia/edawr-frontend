@@ -17,9 +17,10 @@ import { cn } from '@/lib/utils';
 /**
  * The customer's account, and their details on this device.
  *
- * Both, because both are real. Signing in is optional — guest checkout is the
- * main path and stays that way — so this page has to make sense for someone who
- * has never created an account and for someone who has.
+ * Both, because both are real. Browsing needs no account but buying does —
+ * checkout sends a signed-out customer to sign in — so this page still has to
+ * make sense for someone who has not created an account yet, as well as for
+ * someone who has.
  *
  * The awkward truth on this screen is the paragraph about **verification**,
  * and it belongs here rather than in a support article. A customer who signs

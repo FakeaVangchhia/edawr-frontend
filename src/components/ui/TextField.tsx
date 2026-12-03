@@ -41,7 +41,7 @@ export function TextField({
   placeholder?: string;
   hint?: string;
   error?: string;
-  inputMode?: 'tel' | 'text';
+  inputMode?: 'tel' | 'text' | 'numeric';
   autoComplete?: string;
   disabled?: boolean;
   /**

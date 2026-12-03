@@ -5,6 +5,9 @@ import type {
   BasketQuote,
   CartLine,
   DeliveryType,
+  PaymentMethod,
+  PaymentOptions,
+  PaymentSuccess,
   StoreCategory,
   StoreConfig,
   StoreProduct,
@@ -16,12 +19,11 @@ import type {
 /**
  * The public storefront endpoints, typed.
  *
- * Every call here is anonymous, with exactly two exceptions: `placeOrder` and
- * `submitSuggestion` attach the customer's token when there is one, so the
- * order — or the answer — can be linked to their account. Both are still
- * public endpoints and still work with no token at all — guest checkout is the
- * main path, not a fallback. Everything in the
- * account's own surface lives in `customer-api.ts`.
+ * Every call here is anonymous, with exactly two exceptions. `placeOrder`
+ * requires the customer's token, because buying needs an account — signed out,
+ * it refuses with a 401 before sending anything. `submitSuggestion` attaches
+ * the token when there is one, so the store can ring back, and works without.
+ * Everything in the account's own surface lives in `customer-api.ts`.
  *
  * The order endpoints are keyed on an unguessable tracking token rather than an
  * order id, which is what lets them stay public without exposing every
@@ -58,12 +60,11 @@ export function fetchPromos(signal?: AbortSignal): Promise<StorePromo[]> {
  * One answer to the poll sticker.
  *
  * Signed in, the token goes along so the store can ring back; signed out, no
- * header is sent and the answer is a guest's. Same shape as `placeOrder`'s
- * opt-in — explicit here rather than through `authRequest`, because a public
- * endpoint that carries a token is the exception worth seeing at the call
- * site. Unlike checkout there is no guest retry on a stale token: a suggestion
- * is not money, and the interceptor has already cleared the session, so the
- * customer can simply send it again.
+ * header is sent and the answer is a guest's. Explicit here rather than
+ * through `authRequest`, because a public endpoint that carries a token is the
+ * exception worth seeing at the call site. A stale token 401s it; the
+ * interceptor has already cleared the session, so the customer can simply send
+ * it again.
  */
 export function submitSuggestion(text: string): Promise<{ id: number }> {
   const token = readToken();
@@ -174,11 +175,18 @@ function toBasketItems(lines: CartLine[]) {
 export function quoteBasket(
   lines: CartLine[],
   deliveryType: DeliveryType,
+  paymentMethod: PaymentMethod,
   signal?: AbortSignal,
 ): Promise<BasketQuote> {
   return request<BasketQuote>('/api/store/quote', {
     method: 'POST',
-    body: { items: toBasketItems(lines), delivery_type: deliveryType },
+    // The method is sent because cash carries its own fee: the bill on the
+    // confirm step has to be the bill checkout will charge for *this* choice.
+    body: {
+      items: toBasketItems(lines),
+      delivery_type: deliveryType,
+      payment_method: paymentMethod,
+    },
     signal,
   });
 }
@@ -217,6 +225,7 @@ export async function placeOrder(
   lines: CartLine[],
   details: CheckoutDetails,
   deliveryType: DeliveryType,
+  paymentMethod: PaymentMethod = 'cod',
 ): Promise<TrackedOrder> {
   const items = toBasketItems(lines);
 
@@ -228,50 +237,67 @@ export async function placeOrder(
   // Computed once and reused by the retry below, which is the entire point of
   // an idempotency key: if the first attempt somehow committed before failing,
   // the retry is handed the same order rather than placing a second one.
+  //
+  // The payment method is part of the attempt. Otherwise a customer who tried
+  // cash, hit an error, and switched to "Pay online" with the same basket would
+  // be handed back the cash order as a replay.
   const idempotencyKey = checkoutAttemptKey(
     basketSignature(
       items.map(({ product_id, quantity }) => ({ productId: product_id, quantity })),
-    ),
+    ) + (paymentMethod === 'online' ? '#online' : ''),
   );
-  const body = { ...details, delivery_type: deliveryType, items };
+  const body = { ...details, delivery_type: deliveryType, payment_method: paymentMethod, items };
 
-  const send = (token: string) =>
-    request<TrackedOrder>('/api/store/orders', {
-      method: 'POST',
-      headers: {
-        'Idempotency-Key': idempotencyKey,
-        // **The one public endpoint that opts into authentication**, and it is
-        // explicit here rather than routed through `authRequest` so that the
-        // exception is visible at the call site. Signed out, no header is sent
-        // at all and this is exactly the request it has always been.
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body,
-    });
-
+  // **Checkout needs a signed-in customer** — the server answers 401 without
+  // one. Signed out, refuse here with that same 401 rather than sending a
+  // request that cannot succeed, so the checkout page has exactly one error to
+  // handle: `isUnauthenticated` means "send them to sign in".
   const token = readToken();
-  if (!token) return send('');
+  if (!token) throw new ApiError('Sign in to place your order.', 401);
 
-  try {
-    return await send(token);
-  } catch (error) {
-    // A *stale* token makes a public endpoint fail, which is surprising enough
-    // to be worth working around here. Authentication runs before permission,
-    // so a present-but-rejected token 401s the request before checkout is ever
-    // reached — no order placed, on the one path that carries the money.
-    //
-    // The interceptor in `api.ts` has already cleared the session by now, so
-    // this retries as a guest with the same key. The customer loses the link
-    // between the order and their account; they do not lose the order.
-    if (error instanceof ApiError && error.isUnauthenticated) {
-      return send('');
-    }
-    throw error;
-  }
+  // A stale token is a 401 too. The interceptor in `api.ts` clears the session
+  // on the way past, and the page sends the customer to sign in and back.
+  // There is no retry as a guest any more: there is no guest checkout. The
+  // idempotency key survives the detour, because it is derived from the basket.
+  return request<TrackedOrder>('/api/store/orders', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey, Authorization: `Bearer ${token}` },
+    body,
+  });
 }
 
 export function trackOrder(token: string, signal?: AbortSignal): Promise<TrackedOrder> {
   return request<TrackedOrder>(`/api/store/orders/${encodeURIComponent(token)}`, { signal });
+}
+
+/**
+ * Razorpay Checkout options for an order still `Awaiting payment` — the
+ * tracking page's "Pay now". Reuses the Razorpay order checkout created, so the
+ * amount is the server's and cannot drift.
+ */
+export function startPayment(token: string): Promise<PaymentOptions> {
+  return request<PaymentOptions>(`/api/store/orders/${encodeURIComponent(token)}/payment`, {
+    method: 'POST',
+  });
+}
+
+/**
+ * Hand Razorpay's success report to the server, which checks the signature and
+ * then asks Razorpay itself what was paid before the order is placed. The
+ * browser's word is never the evidence.
+ */
+export function verifyPayment(token: string, success: PaymentSuccess): Promise<TrackedOrder> {
+  return request<TrackedOrder>(
+    `/api/store/orders/${encodeURIComponent(token)}/payment/verify`,
+    {
+      method: 'POST',
+      body: {
+        razorpay_order_id: success.razorpay_order_id,
+        razorpay_payment_id: success.razorpay_payment_id,
+        razorpay_signature: success.razorpay_signature,
+      },
+    },
+  );
 }
 
 export function cancelOrder(token: string, reason: string): Promise<TrackedOrder> {

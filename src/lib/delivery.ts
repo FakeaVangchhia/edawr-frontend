@@ -1,4 +1,11 @@
-import type { BasketQuote, CartLine, DeliveryTier, DeliveryType, StoreConfig } from '@/types';
+import type {
+  BasketQuote,
+  CartLine,
+  DeliveryTier,
+  DeliveryType,
+  PaymentMethod,
+  StoreConfig,
+} from '@/types';
 
 /**
  * Delivery tiers, as the UI needs to reason about them.
@@ -75,9 +82,38 @@ export function tierFor(
  * instant price under a slow selection until something else happens to
  * invalidate it — which is the whole failure this string exists to prevent.
  */
-export function quoteSignature(lines: CartLine[], deliveryType: DeliveryType): string {
+export function quoteSignature(
+  lines: CartLine[],
+  deliveryType: DeliveryType,
+  paymentMethod: PaymentMethod = 'cod',
+): string {
   const basket = lines.map((line) => `${line.product.id}:${line.quantity}`).join(',');
-  return `${deliveryType}|${basket}`;
+  // The method is part of the key for the same reason the tier is: switching
+  // from UPI to cash changes the bill without changing a line, and a key
+  // without it would leave the UPI total on screen under "Cash on delivery".
+  return `${deliveryType}|${paymentMethod}|${basket}`;
+}
+
+/**
+ * The method a bill is priced for before the customer has chosen one.
+ *
+ * UPI when the store takes it — the cheaper option, and the one the payment
+ * step selects first — otherwise cash, the only way to pay. The cart prices
+ * its bill this way and says beside it what cash would add.
+ */
+export function preferredPaymentMethod(config: StoreConfig | null): PaymentMethod {
+  return config?.online_payments ? 'online' : 'cod';
+}
+
+/**
+ * The fee to print beside "Cash on delivery", straight off the config.
+ *
+ * Zero when the config has not arrived, is from an older API, or says cash is
+ * the only option — in every one of those cases saying "+₹10" would be a
+ * claim the server has not made.
+ */
+export function cashFee(config: StoreConfig | null): number {
+  return config?.online_payments ? (config.cod_fee ?? 0) : 0;
 }
 
 /**

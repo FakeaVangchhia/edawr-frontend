@@ -59,14 +59,16 @@ checkout request carries product ids and quantities only — no price, no fee, n
 total. Adding up line totals in TypeScript would be a second pricing engine, and
 it would disagree with the server the first time a fee changed.
 
-**An account is optional, and guest checkout is the main path.** A customer
-may sign up with a phone number and a password; nothing requires it. The
-address book and the remembered name and number are localStorage
-conveniences that prefill checkout for everyone, and a guest's order history
-is the set of tracking tokens saved at checkout (`lib/recent-orders.ts`).
-Possession of a token is the credential — the same trust model as a paper
-receipt — and a signed-in customer additionally sees the orders placed on the
-account. Clearing site data loses the local half.
+**Browsing is open; buying needs an account.** Anyone can browse, fill a
+basket and see a quote. The cart's button reads "Sign in to check out" when
+signed out, and `/checkout` itself sends a signed-out visitor to
+`/signin?next=/checkout…` and back — the API refuses an order without a
+customer token anyway (401), and `placeOrder` refuses locally before sending.
+The address book and the remembered name and number are localStorage
+conveniences that prefill checkout. Orders placed as a guest before accounts
+were required are still reachable by their tracking token, the set saved in
+`lib/recent-orders.ts`; possession of a token is the credential, the same
+trust model as a paper receipt. Clearing site data loses that local half.
 
 **Never set state synchronously inside an effect.** `react-hooks/set-state-in-effect`
 is an error here, and the fix is structural rather than a suppression: tag

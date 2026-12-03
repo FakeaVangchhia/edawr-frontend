@@ -72,6 +72,9 @@ export function proxy(request: NextRequest) {
    */
   const reportTo = api ? `${api}/api/csp-report` : '';
 
+  const RAZORPAY_CONNECT = 'https://api.razorpay.com https://lumberjack.razorpay.com';
+  const RAZORPAY_FRAMES = 'https://api.razorpay.com https://checkout.razorpay.com';
+
   const directives = [
     "default-src 'self'",
 
@@ -100,7 +103,15 @@ export function proxy(request: NextRequest) {
 
     // Where the app is allowed to talk to. Without the API origin here, every
     // fetch in the storefront fails.
-    `connect-src 'self'${api ? ` ${api}` : ''}${isDev ? ' ws: wss:' : ''}`,
+    // Razorpay's two origins are for checkout.js, which reports to its own
+    // API and logging host from the parent page before it opens its iframe.
+    `connect-src 'self'${api ? ` ${api}` : ''} ${RAZORPAY_CONNECT}${isDev ? ' ws: wss:' : ''}`,
+
+    // Razorpay Checkout renders the card / UPI form in an iframe. Without
+    // this the frame falls back to `default-src 'self'` and the "Pay online"
+    // button opens a blank, blocked window. The script itself needs no entry:
+    // it is injected by our own nonced bundle, which 'strict-dynamic' trusts.
+    `frame-src ${RAZORPAY_FRAMES}`,
 
     "object-src 'none'",
     "base-uri 'self'",

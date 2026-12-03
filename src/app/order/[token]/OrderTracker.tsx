@@ -12,6 +12,7 @@ import {
   Bike,
   Check,
   ChefHat,
+  CreditCard,
   Loader2,
   MapPin,
   PackageCheck,
@@ -33,7 +34,8 @@ import {
 } from '@/lib/format';
 import { isLive, isStopped } from '@/lib/order-status';
 import { forgetOrder } from '@/lib/recent-orders';
-import { cancelOrder, trackOrder } from '@/lib/store-api';
+import { PaymentDismissed, payWithRazorpay } from '@/lib/razorpay';
+import { cancelOrder, startPayment, trackOrder, verifyPayment } from '@/lib/store-api';
 import { claimOrder } from '@/lib/customer-api';
 import { useSession } from '@/hooks/useStoreData';
 import { ImageFallback } from '@/components/ProductCard';
@@ -111,6 +113,7 @@ const STAMPS: Partial<Record<OrderStatus, keyof TrackedOrder>> = {
 export function OrderTracker({ token }: { token: string }) {
   const [state, setState] = useState<{ order: TrackedOrder | null; error: string } | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [isPaying, setIsPaying] = useState(false);
   const session = useSession();
   const [claimed, setClaimed] = useState(false);
   const [isClaiming, setIsClaiming] = useState(false);
@@ -234,6 +237,33 @@ export function OrderTracker({ token }: { token: string }) {
   // place of the step list instead.
   const stopped = isStopped(order.status);
   const currentStep = STEPS.findIndex((step) => step.status === order.status);
+  // An online order the customer has not paid for yet. It holds its stock
+  // until `payment_expires_at`, and nothing in the store moves until it is paid.
+  const awaitingPayment = order.status === 'Awaiting payment';
+
+  /**
+   * "Pay now" — reopen Razorpay Checkout for this order. The options come from
+   * the server (same Razorpay order, same amount); the result goes back to the
+   * server to be checked against Razorpay. Nothing here marks the order paid.
+   */
+  const pay = async () => {
+    if (isPaying) return;
+    setIsPaying(true);
+    try {
+      const options = await startPayment(token);
+      const success = await payWithRazorpay(options);
+      const updated = await verifyPayment(token, success);
+      setState({ order: updated, error: '' });
+      toast.success('Payment received', { description: 'Your order is on its way to the packers.' });
+    } catch (caught: unknown) {
+      if (!(caught instanceof PaymentDismissed)) {
+        toast.error(caught instanceof Error ? caught.message : 'We could not take that payment.');
+      }
+      setReloadToken((value) => value + 1);
+    } finally {
+      setIsPaying(false);
+    }
+  };
 
   const cancel = async () => {
     if (isCancelling) return;
@@ -365,7 +395,36 @@ export function OrderTracker({ token }: { token: string }) {
 
       <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_380px] lg:gap-12">
         <div className="space-y-6">
-          {!stopped && !delivered && (
+          {awaitingPayment && (
+            <section className="rounded-4xl bg-primary p-6 text-primary-foreground">
+              <div className="flex items-center gap-4">
+                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-amber">
+                  <CreditCard className="size-6 text-amber-foreground" aria-hidden />
+                </span>
+                <div>
+                  <p className="text-xl font-semibold">Waiting for your payment</p>
+                  <p className="text-sm text-primary-foreground/70">
+                    Your items are held for you
+                    {order.payment_expires_at
+                      ? ` until ${formatClockTime(order.payment_expires_at)}`
+                      : ''}
+                    . The store starts packing the moment you pay.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={pay}
+                disabled={isPaying}
+                className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-amber text-sm font-semibold text-amber-foreground transition-transform duration-300 ease-[var(--ease-apple)] active:scale-[0.99] disabled:pointer-events-none disabled:opacity-60"
+              >
+                {isPaying && <Loader2 className="size-4 animate-spin" aria-hidden />}
+                {isPaying ? 'Opening UPI…' : `Pay ${formatMoney(order.grand_total)} by UPI`}
+              </button>
+            </section>
+          )}
+
+          {!stopped && !delivered && !awaitingPayment && (
             <section className="flex items-center gap-4 rounded-4xl bg-primary p-6 text-primary-foreground">
               <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-amber">
                 <Zap className="size-6 text-amber-foreground" aria-hidden />
@@ -411,8 +470,9 @@ export function OrderTracker({ token }: { token: string }) {
                   </p>
                   {failed ? (
                     <p className="mt-2 text-sm text-muted-foreground">
-                      You have not been charged — this order was cash on
-                      delivery. Place it again whenever you are ready.
+                      {order.payment_method === 'online'
+                        ? 'You paid online for this order. The store will contact you about a refund.'
+                        : 'You have not been charged — this order was cash on delivery. Place it again whenever you are ready.'}
                     </p>
                   ) : null}
                   {!failed && order.cancelled_at && (
@@ -574,18 +634,15 @@ export function OrderTracker({ token }: { token: string }) {
               <BillRow label="Item total" value={order.items_total} />
               <BillRow label="Delivery" value={order.delivery_fee} />
               <BillRow label="Handling" value={order.handling_fee} />
+              {order.cod_fee ? (
+                <BillRow label="Cash on delivery fee" value={order.cod_fee} />
+              ) : null}
               <BillRow label="Total" value={order.grand_total} emphasis />
               {/* Cash on delivery means the money changes hands at the door,
                   so an order that never reached the door was never paid. Saying
                   "paid" under the total of a cancelled or failed order reads as
                   a charge the customer then goes looking for. */}
-              <p className="pt-1 text-xs text-muted-foreground">
-                {delivered
-                  ? 'Paid by cash on delivery.'
-                  : stopped
-                    ? 'Nothing was charged for this order.'
-                    : 'To be paid by cash on delivery.'}
-              </p>
+              <p className="pt-1 text-xs text-muted-foreground">{paymentNote(order)}</p>
             </dl>
 
             {order.can_cancel && (
@@ -622,6 +679,31 @@ export function OrderTracker({ token }: { token: string }) {
  * case where the flat "no rider was assigned" reads as plainly false — someone
  * did try.
  */
+/**
+ * One line under the total saying where the money stands, from the server's
+ * `payment_status` — which is derived from what actually happened, so this
+ * never claims a charge or a refund the store has not made.
+ */
+function paymentNote(order: TrackedOrder): string {
+  const stopped = isStopped(order.status);
+  if (order.payment_method !== 'online') {
+    if (order.status === 'Delivered') return 'Paid by cash on delivery.';
+    return stopped ? 'Nothing was charged for this order.' : 'To be paid by cash on delivery.';
+  }
+  switch (order.payment_status) {
+    case 'awaiting':
+      return 'Not paid yet — pay by UPI above to confirm the order.';
+    case 'paid':
+      return 'Paid online. Nothing to pay at the door.';
+    case 'refunded':
+      return 'Paid online and refunded in full. Banks usually take 5–7 working days to show it.';
+    case 'refund_pending':
+      return 'Paid online. Your refund is being processed.';
+    default:
+      return 'Nothing was charged for this order.';
+  }
+}
+
 function riderNote(status: OrderStatus): string {
   if (status === 'Failed') return 'The rider who attempted this delivery has been released from it.';
   if (status === 'Delivered' || status === 'Cancelled') return 'No rider is attached to this order.';

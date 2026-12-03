@@ -116,6 +116,27 @@ export interface StoreConfig {
   delivery_radius_km: number;
   store_latitude: number;
   store_longitude: number;
+
+  /**
+   * Whether checkout takes `payment_method: "online"` (Razorpay). False until
+   * the server has its keys; optional so an older API mid-deploy reads as no.
+   */
+  online_payments?: boolean;
+
+  /**
+   * What choosing cash adds to the bill, for the label on the payment option.
+   * **Display only** — the total still comes from the quote. Zero while
+   * `online_payments` is false: cash is then the only way to pay and costs
+   * nothing extra.
+   */
+  cod_fee?: number;
+
+  /**
+   * Whether "Forgot password?" can text a reset code. False until the server
+   * has an SMS provider, and then the reset page sends the customer to the
+   * shop for a code instead. Optional so an older API mid-deploy reads as no.
+   */
+  password_reset_by_sms?: boolean;
 }
 
 /** One priced row of a quoted basket, as the server computed it. */
@@ -146,7 +167,15 @@ export interface BasketQuote {
   items_total: number;
   delivery_fee: number;
   handling_fee: number;
+  /**
+   * What paying cash adds — `COD_FEE` on the server, zero for UPI and zero
+   * whenever cash is the only way to pay. Optional so a quote from an older
+   * API mid-deploy still renders; absent reads as no fee.
+   */
+  cod_fee?: number;
   grand_total: number;
+  /** The method this bill was priced for, echoed back like `delivery_type`. */
+  payment_method?: PaymentMethod;
   free_delivery_shortfall: number;
   meets_minimum: boolean;
   unavailable: UnavailableItem[];
@@ -174,6 +203,9 @@ export interface BasketQuote {
  * shows the customer an order still cheerfully on its way.
  */
 export type OrderStatus =
+  // An online checkout whose payment has not been confirmed. The stock is
+  // held; the store does nothing with it until Razorpay confirms the money.
+  | 'Awaiting payment'
   | 'Placed'
   | 'Packing'
   | 'Ready'
@@ -201,6 +233,43 @@ export interface RiderSummary {
   phone: string;
 }
 
+export type PaymentMethod = 'cod' | 'online';
+
+export type PaymentStatus =
+  | 'cod_due'
+  | 'cod_collected'
+  | 'awaiting'
+  | 'paid'
+  | 'refund_pending'
+  | 'refunded'
+  | 'unpaid';
+
+/**
+ * Razorpay Checkout options, from the server. `amount` is in **paise** and is
+ * only ever passed through to Razorpay — never displayed or recomputed; the
+ * order's `grand_total` is the figure to show.
+ */
+export interface PaymentOptions {
+  provider: 'razorpay';
+  key_id: string;
+  razorpay_order_id: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  expires_at: string | null;
+  /** Seconds Razorpay should keep its window open. */
+  timeout: number;
+  prefill: { name: string; contact: string };
+}
+
+/** What Razorpay Checkout's success handler receives, sent back verbatim. */
+export interface PaymentSuccess {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
 /** What the customer sees on the tracking page. */
 export interface TrackedOrder {
   id: number;
@@ -217,8 +286,23 @@ export interface TrackedOrder {
   items_total: number;
   delivery_fee: number;
   handling_fee: number;
+  /** The cash fee this order was charged. Absent from an older API. */
+  cod_fee?: number;
   grand_total: number;
-  payment_method: string;
+  payment_method: PaymentMethod;
+  /**
+   * The money in one word, derived server-side from what actually happened.
+   * Optional so a tracking page served by an older API still renders.
+   */
+  payment_status?: PaymentStatus;
+  /** When an unpaid online order gives its stock back. Null otherwise. */
+  payment_expires_at?: string | null;
+  refunded_at?: string | null;
+  /**
+   * Present only on the checkout response of an online order: open Razorpay
+   * Checkout with these, now.
+   */
+  payment?: PaymentOptions;
   delivery_type: DeliveryType;
   delivery_type_label: string;
   promised_minutes: number;

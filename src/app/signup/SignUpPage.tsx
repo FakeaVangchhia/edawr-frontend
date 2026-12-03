@@ -9,8 +9,9 @@
  *   1. **Older orders do not appear.** Orders placed as a guest stay on the
  *      device that placed them until the number is verified, and nothing can
  *      verify a number yet. Saying so here is cheaper than a support call.
- *   2. **There is no password reset.** No SMS, no email on the record, no
- *      second channel to send a code down.
+ *   2. **A forgotten password goes through the shop.** There is no email on
+ *      the record and no SMS provider yet, so the reset code comes from an
+ *      Admin at the counter (see `/signin/reset`), not from an inbox.
  */
 
 import { useState } from 'react';
@@ -144,8 +145,8 @@ export function SignUpPage() {
             to confirm the number is yours.
           </p>
           <p>
-            Keep the password somewhere safe: we have no way to reset it by SMS, so a
-            forgotten one means asking at the shop.
+            Forget your password later? The shop can give you a one-time code to set a
+            new one — tap &ldquo;Forgotten your password?&rdquo; on the sign-in page.
           </p>
         </div>
       </form>

@@ -26,7 +26,7 @@ import { selectAddress, selectedAddress } from '@/lib/addresses';
 import { isTabActive, type TabKey } from '@/lib/nav';
 import { cn } from '@/lib/utils';
 import { useAddressBook, useCart, useIsOnline, useSession, useStoreConfig } from '@/hooks/useStoreData';
-import { setSessionExpiredHandler } from '@/lib/api';
+import { SESSION_ENDED_TOAST_ID, setSessionExpiredHandler } from '@/lib/api';
 import { refreshSession } from '@/lib/customer-api';
 import { readSession, saveSession } from '@/lib/session';
 
@@ -277,7 +277,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   // once, here, rather than threaded through every call site.
   useEffect(() => {
     setSessionExpiredHandler(() => {
-      toast.error('You have been signed out.');
+      toast.error('You have been signed out.', { id: SESSION_ENDED_TOAST_ID });
     });
     return () => setSessionExpiredHandler(undefined);
   }, []);

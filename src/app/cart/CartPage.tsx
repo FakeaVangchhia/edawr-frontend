@@ -12,7 +12,12 @@ import { ArrowRight, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { assetUrl } from '@/lib/api';
 import { addOne, clearCart, mergeLines, removeLine, setQuantity } from '@/lib/cart-store';
-import { DEFAULT_DELIVERY_TYPE, hasTierChoice } from '@/lib/delivery';
+import {
+  DEFAULT_DELIVERY_TYPE,
+  cashFee,
+  hasTierChoice,
+  preferredPaymentMethod,
+} from '@/lib/delivery';
 import { formatMoney } from '@/lib/format';
 import {
   BillLines,
@@ -22,7 +27,7 @@ import {
 } from '@/components/BasketSummary';
 import { ImageFallback } from '@/components/ProductCard';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useCart, useStoreConfig } from '@/hooks/useStoreData';
+import { useCart, useSession, useStoreConfig } from '@/hooks/useStoreData';
 import { useQuote } from '@/hooks/useQuote';
 import { cn } from '@/lib/utils';
 import type { DeliveryType } from '@/types';
@@ -47,8 +52,20 @@ import type { DeliveryType } from '@/types';
 export function CartPage() {
   const { lines, hydrated } = useCart();
   const config = useStoreConfig();
+  const session = useSession();
   const [deliveryType, setDeliveryType] = useState<DeliveryType>(DEFAULT_DELIVERY_TYPE);
-  const { quote, isLoading, error } = useQuote(lines, deliveryType, hydrated);
+  // Buying needs an account, so a signed-out customer's button goes to sign-in
+  // and says so, and sign-in brings them on to checkout. The checkout page
+  // enforces the same rule itself; this only saves a bounce.
+  const checkoutPath = `/checkout?tier=${deliveryType}`;
+  const checkoutHref = session ? checkoutPath : `/signin?next=${encodeURIComponent(checkoutPath)}`;
+  const checkoutLabel = session ? 'Checkout' : 'Sign in to check out';
+  // Priced for UPI when the store takes it, which is what checkout selects
+  // first; the note under the bill says what cash would add. The customer
+  // makes the actual choice on the payment step, where the bill re-prices.
+  const paymentMethod = preferredPaymentMethod(config);
+  const codFee = cashFee(config);
+  const { quote, isLoading, error } = useQuote(lines, deliveryType, paymentMethod, hydrated);
 
   // Row totals, keyed by product, exactly as the server quantised them. Empty
   // while a quote is in flight, which is why the render below falls back to the
@@ -232,6 +249,12 @@ export function CartPage() {
             <div className={cn(hasTierChoice(config) && 'border-t pt-6')}>
               <h2 className="mb-4 text-lg font-semibold">Bill</h2>
               <BillLines quote={quote} />
+              {paymentMethod === 'online' && codFee > 0 && (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  Priced for UPI. Cash on delivery adds{' '}
+                  <span className="num">{formatMoney(codFee)}</span> — you choose at checkout.
+                </p>
+              )}
               {isLoading && (
                 <p className="animate-pulse-soft mt-3 text-xs text-muted-foreground">
                   Pricing your basket…
@@ -260,7 +283,7 @@ export function CartPage() {
             )}
 
             <Link
-              href={`/checkout?tier=${deliveryType}`}
+              href={checkoutHref}
               aria-disabled={!canCheckout}
               onClick={(event) => {
                 if (!canCheckout) event.preventDefault();
@@ -272,7 +295,7 @@ export function CartPage() {
                   : 'pointer-events-none opacity-50',
               )}
             >
-              {storeClosed ? 'Store closed' : 'Checkout'}
+              {storeClosed ? 'Store closed' : checkoutLabel}
               {!storeClosed && <ArrowRight className="size-4" aria-hidden />}
             </Link>
           </div>
@@ -282,7 +305,7 @@ export function CartPage() {
       {/* Sticky checkout — mobile. Sits above the tab bar, not over it. */}
       <div className="fixed inset-x-0 bottom-[var(--tabbar-height)] z-30 border-t border-border/70 bg-background/92 px-5 py-3 backdrop-blur-xl lg:hidden">
         <Link
-          href={`/checkout?tier=${deliveryType}`}
+          href={checkoutHref}
           aria-disabled={!canCheckout}
           onClick={(event) => {
             if (!canCheckout) event.preventDefault();
@@ -292,7 +315,7 @@ export function CartPage() {
             !canCheckout && 'pointer-events-none opacity-50',
           )}
         >
-          {storeClosed ? 'Store closed' : 'Checkout'}
+          {storeClosed ? 'Store closed' : checkoutLabel}
           {!storeClosed && quote && (
             <span className="num">· {formatMoney(quote.grand_total)}</span>
           )}
