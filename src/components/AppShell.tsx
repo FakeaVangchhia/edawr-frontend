@@ -30,6 +30,9 @@ import { SESSION_ENDED_TOAST_ID, setSessionExpiredHandler } from '@/lib/api';
 import { refreshSession } from '@/lib/customer-api';
 import { readSession, saveSession } from '@/lib/session';
 
+/** Renew the customer token on return to the tab once it is this old: half its 12-hour life. */
+const SESSION_RENEW_AFTER_MS = 6 * 60 * 60 * 1000;
+
 /**
  * The chrome around every page: header, location picker, search, footer and the
  * mobile tab bar.
@@ -264,13 +267,32 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Nothing is set into state here — the session store handles its own updates
   // and `useSession` reads it — so there is no synchronous set-state in an
   // effect, which is an error in this codebase.
+  //
+  // **And again when the tab comes back into view, once the token is six hours
+  // old** — half its twelve-hour life. AppShell mounts once per page load, and
+  // a tab left open overnight is not reloaded, so its session used to die
+  // quietly and surface as a sign-in bounce at checkout, the one screen that
+  // now requires it.
   useEffect(() => {
-    if (!readSession()) return;
-    // A failure is either a 401, which the interceptor in `api.ts` has already
-    // acted on, or a network blip, which must not sign anyone out.
-    void refreshSession()
-      .then(saveSession)
-      .catch(() => {});
+    let renewedAt = 0;
+    const renew = () => {
+      if (!readSession()) return;
+      renewedAt = Date.now();
+      // A failure is either a 401, which the interceptor in `api.ts` has already
+      // acted on, or a network blip, which must not sign anyone out.
+      void refreshSession()
+        .then(saveSession)
+        .catch(() => {});
+    };
+
+    renew();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - renewedAt >= SESSION_RENEW_AFTER_MS) {
+        renew();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
   }, []);
 
   // Bounce to sign-in when the server retires a session mid-use. Registered
